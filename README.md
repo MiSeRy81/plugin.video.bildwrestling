@@ -23,7 +23,12 @@ Inoffizielles Video-Add-on von **MiSeRy** für Kodi mit BILDplus-Anmeldung und d
 
 Version 0.2.8 ist für alle Kodi-Plattformen im Add-on-Manifest freigegeben. Vorgesehene Geräte: Windows, Linux, macOS, Android/Android TV, Fire TV, LibreELEC und CoreELEC; weitere Plattformen wie iOS/tvOS sind experimentell und setzen einen Kodi-Build mit Python-Dienst und lokalem TCP voraus. Ziel sind Kodi 21 (Omega) und 22 (Piers).
 
-Die echte BILDplus-Anmeldung und SmackDown-Wiedergabe wurden mit Kodi 21.3 unter Windows in Version 0.2.5 erprobt. Die neue plattformunabhängige Sitzungsverwaltung wurde mit synthetischen Daten und einem echten lokalen HTTP-Dienst getestet; keine echte Live-Anmeldung/Wiedergabe auf den weiteren Geräten wurde bestätigt. Die Verfügbarkeit hängt von der BILD-Freigabe, dem Abonnement und dem Videoplayer ab.
+**Erfolgreich getestete Geräte:**
+
+- Windows-PC mit Kodi 21.3: BILDplus-Anmeldung und SmackDown-Wiedergabe in Version 0.2.5 praktisch erprobt.
+- waipu.tv-Stick (Android TV) mit Kodi: Version 0.2.8 erfolgreich im Praxistest bestätigt (MiSeRy, 26.12.2026).
+
+Die neue plattformunabhängige Sitzungsverwaltung wurde zusätzlich mit synthetischen Daten und einem echten lokalen HTTP-Dienst getestet. Auf weiteren Geräten (z. B. Fire TV, Linux, macOS, LibreELEC, CoreELEC) stehen Praxistests noch aus. Die Verfügbarkeit hängt von der BILD-Freigabe, dem Abonnement und dem Videoplayer ab.
 
 Windows behält die verschlüsselte DPAPI-Sitzung. Auf anderen Plattformen bleibt die Sitzung ausschließlich im Arbeitsspeicher von Kodi; nach einem vollständigen Kodi-Neustart erneut anmelden. Keine Passwörter werden gespeichert.
 
