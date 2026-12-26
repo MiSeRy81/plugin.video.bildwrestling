@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="plugin.video.bildwrestling" name="BILD Wrestling" version="0.2.7" provider-name="MiSeRy">
+  <requires>
+    <import addon="xbmc.python" version="3.0.1"/>
+  </requires>
+  <extension point="xbmc.python.pluginsource" library="addon.py">
+    <provides>video</provides>
+  </extension>
+  <extension point="xbmc.service" library="service.py" start="startup"/>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="de_DE">Wrestling-Folgen auf BILD.de finden</summary>
+    <summary lang="en_GB">Browse wrestling episodes on BILD.de</summary>
+    <description lang="de_DE">Inoffizieller Katalog für RAW, SmackDown, NXT und AAA. Aktuelle Folgen und weitere verlinkte Ausgaben. Experimentelle native BILDplus-Wiedergabe und reguläre Anmeldung direkt in Kodi unter Windows. Ein gültiges Abo ist erforderlich.</description>
+    <description lang="en_GB">Unofficial catalogue for RAW, SmackDown, NXT and AAA. Experimental native playback on Windows with a valid BILDplus subscription and in-Kodi login.</description>
+    <platform>windows</platform>
+    <license>MIT</license>
+    <assets>
+      <icon>icon.png</icon>
+      <fanart>fanart.jpg</fanart>
+    </assets>
+    <news>0.2.7: Vier neue, farblich abgestimmte und eigenständig gestaltete Icons für RAW, SmackDown, NXT und AAA. 0.2.6: Aufgeräumtes Hauptmenü, Konto und Diagnose gebündelt, Ersteller MiSeRy. 0.2.5: Autorisierte HLS-Wiedergabe im Kodi-Player, BILD Content-Discovery-CDN und Host- und Schritt-Diagnose bei Weiterleitungen; BILD-Asset-Domain für HTTPS-Medienweiterleitungen. 0.2.4: Überarbeitete Windows-DPAPI-Bindung, Speicherrücklesetest, sichere Sitzungsdiagnose und Dienstversionsprüfung. 0.2.3: Korrektes Ory-Weiterleitungsfeld und sichere Zieldiagnose. 0.2.2: E-Mail-Verifizierung per myPass-Code innerhalb Kodi und Unterscheidung regulärer Weiterleitungen. 0.2.1: Vollständiger myPass-Formularinhalt mit ausdrücklicher Nutzerbestätigung, bereinigte Anmeldediagnose. 0.2.0 BETA: myPass-Anmeldung über HTTPS in Kodi, verschlüsselte Windows-Sitzung, experimentelle direkte Wiedergabe. 0.1.1: Kompatible Python-Abhängigkeit für Kodi 21 (Omega) und 22 (Piers). 0.1.0: Automatischer Folgenkatalog, ältere verlinkte Folgen, Browser-Übergabe, Netzwerktest.</news>
+  </extension>
+</addon>

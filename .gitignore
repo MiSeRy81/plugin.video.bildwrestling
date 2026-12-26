@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.dpapi
+*.tmp
+*.log
+.env
+.env.*
+user_data/
+userdata/
+tickets/
+native_service.json
+last_login_status.json
+last_playback_status.json
+catalogue.json
