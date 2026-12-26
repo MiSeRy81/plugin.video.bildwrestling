@@ -1,0 +1,114 @@
+name: Kodi package check
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Validate install ZIP
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Verify the current version, ZIP structure and SHA-256
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import hashlib
+          import re
+          import stat
+          import sys
+          import xml.etree.ElementTree as ET
+          import zipfile
+
+          ADDON_ID = "plugin.video.bildwrestling"
+          root = Path(ADDON_ID)
+
+          def require(condition, message):
+              if not condition:
+                  sys.exit("Package check failed: " + message)
+
+          source = ET.parse(root / "addon.xml").getroot()
+          version = source.get("version", "")
+          require(source.tag == "addon" and source.get("id") == ADDON_ID,
+                  "Unexpected add-on ID in source addon.xml")
+          require(re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version),
+                  "Invalid version in source addon.xml")
+
+          package = Path(f"{ADDON_ID}-{version}.zip")
+          require(package.is_file(), f"Missing {package.name}")
+          checksums = {}
+          for line in Path("SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+              if not line.strip():
+                  continue
+              match = re.fullmatch(r"([0-9a-fA-F]{64})[ \t]+\*?([^/\\]+\.zip)", line)
+              require(match is not None, "Invalid line in SHA256SUMS.txt")
+              digest, name = match.groups()
+              require(name not in checksums, f"Duplicate checksum: {name}")
+              checksums[name] = digest.lower()
+          require(package.name in checksums, f"No checksum for {package.name}")
+          with package.open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          require(digest == checksums[package.name],
+                  f"SHA-256 mismatch for {package.name}")
+
+          with zipfile.ZipFile(package) as archive:
+              names = set()
+              files = set()
+              for entry in archive.infolist():
+                  name = entry.filename.rstrip("/")
+                  path = PurePosixPath(name)
+                  require(name and not path.is_absolute() and "\\" not in name
+                          and all(part not in ("", ".", "..") for part in name.split("/"))
+                          and path.parts[0] == ADDON_ID,
+                          "ZIP entries must be inside the single add-on folder")
+                  require(name.casefold() not in names, f"Duplicate entry: {name}")
+                  names.add(name.casefold())
+                  require(not stat.S_ISLNK(entry.external_attr >> 16),
+                          f"Symbolic link in ZIP: {name}")
+                  parts = [part.lower() for part in path.parts[1:]]
+                  require(not any(part in {"__pycache__", "userdata", "user_data", "tickets",
+                                          ".git", "native_service.json", "catalogue.json",
+                                          "last_login_status.json", "last_playback_status.json"}
+                                  or part == ".env" or part.startswith(".env.")
+                                  or part.endswith((".pyc", ".pyo", ".dpapi", ".tmp", ".log"))
+                                  for part in parts),
+                          f"Runtime or temporary file in ZIP: {name}")
+                  if not entry.is_dir():
+                      files.add(name)
+
+              required = {"addon.xml", "addon.py", "service.py", "icon.png", "fanart.jpg"}
+              require(all(f"{ADDON_ID}/{name}" in files for name in required),
+                      "Missing Kodi manifest, entry point, service or artwork")
+              broken = archive.testzip()
+              require(broken is None, f"Corrupt ZIP entry: {broken}")
+
+              manifest = ET.fromstring(archive.read(f"{ADDON_ID}/addon.xml"))
+              require(manifest.tag == "addon" and manifest.get("id") == ADDON_ID,
+                      "Packaged add-on ID does not match the source")
+              require(manifest.get("version") == version,
+                      "Packaged version does not match source and ZIP filename")
+
+              references = [ext.get("library") for ext in manifest.findall("extension")
+                            if ext.get("library")]
+              references += [asset.text for asset in manifest.findall(".//assets/*")
+                             if asset.text]
+              for name in references:
+                  require(f"{ADDON_ID}/{name}" in files,
+                          f"Manifest references a missing file: {name}")
+
+          print(f"OK: {package.name} | version {version} | SHA-256 verified")
+          PY
