@@ -237,7 +237,7 @@ def fetch(url, timeout=TIMEOUT):
     if not page_url(url):
         raise ValueError("Keine zulässige BILD-Adresse")
     req = Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (compatible; WrestlingCatalogue/0.2.5; Kodi)",
+        "User-Agent": "Mozilla/5.0 (compatible; WrestlingCatalogue/0.2.8; Kodi)",
         "Accept": "text/html,application/xhtml+xml",
         "Accept-Language": "de-DE,de;q=0.9",
         "Accept-Encoding": "identity",

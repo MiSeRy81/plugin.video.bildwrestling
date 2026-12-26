@@ -190,6 +190,14 @@ def archive_show(show):
 def windows():
     return xbmc.getCondVisibility("System.Platform.Windows")
 
+def portable_account(operation,body=None):
+    _,instance=service_info()
+    return proxy.session_rpc(PROFILE,operation,instance,body)
+
+def has_account():
+    if windows(): return os.path.isfile(auth.session_path(PROFILE))
+    return portable_account("has").get("signed_in") is True
+
 def record_login_status(success,message):
     try:
         proxy.atomic_json(os.path.join(PROFILE,"last_login_status.json"),
@@ -199,11 +207,14 @@ def record_login_status(success,message):
 
 def login_local():
     if not windows():
-        DIALOG.ok(NAME,"Die native Testversion ist für Windows entwickelt.")
-        return False
+        try: service_info()
+        except auth.IntegrationError as exc:
+            DIALOG.ok(NAME,str(exc)); return False
+    storage=("Nur die bestätigten Sitzungs-Cookies werden verschlüsselt für deinen Windows-Benutzer gespeichert. " if windows() else
+        "Die bestätigte Sitzung bleibt nur im Arbeitsspeicher von Kodi; nach einem vollständigen Neustart erneut anmelden. ")
     if not DIALOG.yesno("BILDplus – experimenteller Login",
             "Deine Zugangsdaten werden per HTTPS ausschließlich an den offiziellen myPass-Anmeldedienst gesendet. "
-            "Es wird kein Passwort gespeichert. Nur die bestätigten Sitzungs-Cookies werden verschlüsselt für deinen Windows-Benutzer gespeichert. "
+            "Es wird kein Passwort gespeichert. "+storage+
             "Zusätzliche Sicherheitsprüfungen werden nicht umgangen. Fortfahren?"):
         return False
     jar=http.cookiejar.CookieJar()
@@ -239,8 +250,11 @@ def login_local():
         return None
     try:
         auth.login(jar,flow,identifier.strip(),password,approved=True,verification_prompt=verification_prompt)
-        auth.save_session(PROFILE,jar)
-        proxy.clear_tickets(PROFILE)
+        if windows():
+            auth.save_session(PROFILE,jar)
+            proxy.clear_tickets(PROFILE)
+        else:
+            portable_account("install",auth.cookies_to_data(jar))
     except auth.IntegrationError as exc:
         busy.close()
         record_login_status(False,str(exc))
@@ -252,13 +266,15 @@ def login_local():
         DIALOG.ok(NAME,message); return False
     except Exception:
         busy.close()
-        DIALOG.ok(NAME,"Anmeldung oder verschlüsselte Sitzung konnte nicht abgeschlossen werden. Bitte Netzwerktest prüfen."); return False
+        DIALOG.ok(NAME,"Anmeldung oder Sitzungsverwaltung konnte nicht abgeschlossen werden. Bitte Netzwerktest prüfen."); return False
     finally:
         password=None
         identifier=None
     busy.close()
-    record_login_status(True,"BILDplus-Sitzung bestätigt, verschlüsselt gespeichert und lokal erneut gelesen.")
-    DIALOG.ok(NAME,"BILDplus-Sitzung bestätigt, verschlüsselt gespeichert und lokal erneut gelesen.")
+    message=("BILDplus-Sitzung bestätigt, verschlüsselt gespeichert und lokal erneut gelesen." if windows() else
+        "BILDplus-Sitzung bestätigt. Sie bleibt bis zum vollständigen Kodi-Neustart im Arbeitsspeicher.")
+    record_login_status(True,message)
+    DIALOG.ok(NAME,message)
     return True
 
 def account_menu():
@@ -273,8 +289,11 @@ def account_status():
     busy=xbmcgui.DialogProgressBG()
     busy.create(NAME,"BILDplus-Berechtigung prüfen …")
     try:
-        jar=auth.load_session(PROFILE)
-        auth.verify_subscription(jar)
+        if windows():
+            jar=auth.load_session(PROFILE)
+            auth.verify_subscription(jar)
+        elif portable_account("status").get("signed_in") is not True:
+            raise auth.IntegrationError("Keine aktive BILDplus-Sitzung. Bitte erneut anmelden.")
         message="BILDplus-Sitzung und Aboberechtigung bestätigt."
     except auth.IntegrationError as exc:
         message=str(exc)
@@ -294,10 +313,15 @@ def login_status():
     finish(False)
 
 def local_logout():
-    if DIALOG.yesno(NAME,"Die lokal verschlüsselte BILDplus-Sitzung entfernen? Du musst dich anschließend erneut anmelden."):
-        auth.delete_session(PROFILE)
-        proxy.clear_tickets(PROFILE)
-        DIALOG.ok(NAME,"Lokale Sitzung entfernt. Die Anmeldung auf anderen Geräten bleibt unverändert.")
+    if DIALOG.yesno(NAME,"Die lokale BILDplus-Sitzung entfernen? Du musst dich anschließend erneut anmelden."):
+        try:
+            if windows():
+                auth.delete_session(PROFILE)
+                proxy.clear_tickets(PROFILE)
+            else: portable_account("logout")
+            DIALOG.ok(NAME,"Lokale Sitzung entfernt. Die Anmeldung auf anderen Geräten bleibt unverändert.")
+        except (auth.IntegrationError,OSError) as exc:
+            DIALOG.ok(NAME,str(exc) if isinstance(exc,auth.IntegrationError) else "Lokale Sitzung konnte nicht entfernt werden.")
     finish(False)
 
 def local_json(url,timeout):
@@ -328,10 +352,11 @@ def service_info():
 
 def play_native(url):
     result_item=xbmcgui.ListItem()
-    if not windows():
-        DIALOG.ok(NAME,"Die native Wiedergabe ist derzeit für Windows ausgelegt.")
-        xbmcplugin.setResolvedUrl(HANDLE,False,result_item); return
-    if not os.path.exists(auth.session_path(PROFILE)) and not login_local():
+    try:
+        if not has_account() and not login_local():
+            xbmcplugin.setResolvedUrl(HANDLE,False,result_item); return
+    except auth.IntegrationError as exc:
+        DIALOG.ok(NAME,str(exc))
         xbmcplugin.setResolvedUrl(HANDLE,False,result_item); return
     busy=xbmcgui.DialogProgressBG()
     busy.create(NAME,"Autorisierte BILDplus-Videoquelle wird geprüft …")
@@ -373,7 +398,7 @@ def instructions():
         "Version "+ADDON.getAddonInfo("version")+" · Ersteller: MiSeRy\n\n"
         "Diese inoffizielle Testversion nutzt die reguläre myPass-Anmeldung über HTTPS direkt in Kodi. Kein externer Browser wird geöffnet. "
         "Ein gültiges BILDplus-Abonnement und eine bestätigte Berechtigung sind nötig.\n\n"
-        "Unter Konto & Einstellungen anmelden. Das Passwort wird nicht gespeichert; nur Sitzungs-Cookies werden mit Windows-DPAPI verschlüsselt. "
+        "Unter Konto & Einstellungen anmelden. Das Passwort wird nicht gespeichert. Windows verschlüsselt Sitzungscookies mit DPAPI; andere Plattformen halten sie nur im Arbeitsspeicher bis zum Kodi-Neustart. "
         "E-Mail-Bestätigung kann direkt in Kodi erfolgen; andere nicht unterstützte Sicherheitsprüfungen werden nicht umgangen.\n\n"
         "Wiedergabe: Wähle eine Folge. Der lokale Kodi-Dienst prüft die Sitzung und die offizielle Video-Adresse. "
         "Wenn BILD eine MP4-, WebM- oder HLS-Quelle freigibt, spielt Kodi sie im internen Player ab. "
@@ -382,7 +407,7 @@ def instructions():
         "Bei Fehlern bitte zunächst die Wiedergabediagnose unter Diagnose & Hilfe öffnen. AdGuard kann die Anmeldung oder den Stream blockieren.\n\n"
         "Der lokale Streaming-Dienst hört nur auf 127.0.0.1 und speichert keine Videos. "
         "Keine Passwörter, Kontocookies oder Medienlinks in Chat oder Logdateien weitergeben. "
-        "Anmeldung und SmackDown-Wiedergabe wurden mit Version 0.2.5 unter Kodi 21.3 auf einem Windows-PC erfolgreich erprobt. Nicht alle Folgen und Formate sind getestet.")
+        "Anmeldung und SmackDown-Wiedergabe wurden mit Version 0.2.5 unter Kodi 21.3 auf einem Windows-PC erfolgreich erprobt. Version 0.2.8 öffnet sich für weitere Kodi-Plattformen; echte Anmeldung und Wiedergabe dort sind noch nicht auf Geräten bestätigt. Nicht alle Folgen und Formate sind getestet.")
     finish(False)
 
 def last_status():

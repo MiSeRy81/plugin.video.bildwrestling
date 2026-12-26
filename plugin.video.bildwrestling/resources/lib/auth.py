@@ -2,7 +2,10 @@
 Uses the actual provider's CSRF flow and cookies. No password persistence.
 """
 import base64
-import ctypes
+try:
+    import ctypes
+except ImportError:
+    ctypes=None  # Some embedded Kodi Python builds omit native FFI.
 import datetime as dt
 import http.cookiejar
 import json
@@ -17,7 +20,8 @@ AUTH = "https://consumer-api.prod.auth.bild.de"
 SIGNIN = "https://signin.auth.bild.de"
 WHOAMI = "https://whoami-api.prod.ps.bild.de"
 SERVICE = WHOAMI + "/api/login/session?" + urlencode({"serviceId":"BDEp","service":"https://www.bild.de/","flow":"login"})
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BILD-Wrestling-Kodi/0.2.5"
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) BILD-Wrestling-Kodi/0.2.8" if os.name=="nt" else
+      "Mozilla/5.0 (compatible; BILD-Wrestling-Kodi/0.2.8; Kodi)")
 AUTH_HOSTS = {"consumer-api.prod.auth.bild.de","signin.auth.bild.de","whoami-api.prod.ps.bild.de","www.bild.de","m.bild.de","bild.de","meinkonto.bild.de"}
 MEDIA_HOSTS = {"hds.ak.token.bild.de","hls.ak.token.bild.de","bild.cdn.content-discovery.video"}
 TIMEOUT = 15
@@ -410,15 +414,16 @@ def verify_subscription(jar):
         raise IntegrationError("BILDplus-Berechtigung konnte nicht bestätigt werden. Keine Wiedergabe gestartet.")
     return True
 
-class Blob(ctypes.Structure):
-    # Windows DATA_BLOB: DWORD length and native-size BYTE* pointer.
-    _fields_=[("cbData",ctypes.c_uint32),("pbData",ctypes.c_void_p)]
+if ctypes is not None:
+    class Blob(ctypes.Structure):
+        # Windows DATA_BLOB: DWORD length and native-size BYTE* pointer.
+        _fields_=[("cbData",ctypes.c_uint32),("pbData",ctypes.c_void_p)]
 
 MAX_SESSION_BYTES=4_000_000
 
 def _win_crypt(data,protect):
-    if os.name!="nt":
-        raise IntegrationError("Die native Beta ist für Windows ausgelegt.")
+    if os.name!="nt" or ctypes is None:
+        raise IntegrationError("Windows-DPAPI steht auf dieser Plattform nicht zur Verfügung.")
     operation="Verschlüsselung" if protect else "Entschlüsselung"
     if not isinstance(data,bytes) or not 1<=len(data)<=MAX_SESSION_BYTES:
         raise IntegrationError("Ungültige Größe für Windows-Sitzungsdaten.")

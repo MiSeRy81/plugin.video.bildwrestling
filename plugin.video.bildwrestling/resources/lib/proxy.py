@@ -9,12 +9,13 @@ import re
 import secrets
 import threading
 import time
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.error import HTTPError,URLError
 from urllib.parse import urlsplit,urljoin
 from . import auth, catalog
 
-SERVICE_VERSION="0.2.5"
+SERVICE_VERSION="0.2.8"
 TICKET_TTL=8*3600
 SESSION_TTL=30*60
 CHUNK=64*1024
@@ -34,10 +35,13 @@ def read_json(path, default=None):
     except (OSError,ValueError): return default
 
 def atomic_json(path,data):
-    os.makedirs(os.path.dirname(path),exist_ok=True)
+    os.makedirs(os.path.dirname(path),mode=0o700,exist_ok=True)
     tmp=path+"."+secrets.token_hex(4)+".tmp"
     try:
-        with open(tmp,"w",encoding="utf-8") as f: json.dump(data,f)
+        # Restrict newly created descriptors and tickets to the Kodi OS user
+        # where mode bits are supported (Windows inherits profile ACLs).
+        fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,"w",encoding="utf-8") as f: json.dump(data,f)
         os.replace(tmp,path)
     finally:
         try: os.remove(tmp)
@@ -46,6 +50,36 @@ def atomic_json(path,data):
 def service_path(profile): return os.path.join(profile,"native_service.json")
 def ticket_path(profile,token): return os.path.join(profile,"tickets",token+".json")
 def status_path(profile): return os.path.join(profile,"last_playback_status.json")
+
+def session_rpc(profile,operation,instance,body=None):
+    """Private loopback RPC; no proxy, redirect, remote URL or cookie export."""
+    if operation not in ("has","install","status","logout"):
+        raise auth.IntegrationError("Ungültiger lokaler Kontovorgang.")
+    info=read_json(service_path(profile),{})
+    if not isinstance(info,dict): info={}
+    port=info.get("port"); key=info.get("session_key")
+    if (type(port) is not int or not 1<=port<=65535 or info.get("instance")!=instance or
+            not isinstance(key,str) or not TOKEN_RE.fullmatch(key)):
+        raise auth.IntegrationError("Lokaler Kontodienst nicht bereit. Kodi vollständig neu starten.")
+    payload=body if body is not None else b"{}"
+    if not isinstance(payload,bytes) or not 1<=len(payload)<=auth.MAX_SESSION_BYTES:
+        raise auth.IntegrationError("Ungültige Größe der lokalen Sitzungsdaten.")
+    connection=HTTPConnection("127.0.0.1",port,timeout=45)
+    try:
+        connection.request("POST","/session/"+operation,body=payload,headers={
+            "Content-Type":"application/json","X-Bild-Local-Key":key,"Accept":"application/json"})
+        with connection.getresponse() as response:
+            # Never follow a redirect or expose untrusted responses to Kodi logs.
+            if response.status not in (200,400,403,409,500,503):
+                raise auth.IntegrationError("Lokaler Kontodienst antwortet unerwartet. Kodi neu starten.")
+            result=auth.json_response(response)
+        if result.get("ok") is not True:
+            raise auth.IntegrationError("Lokaler Kontodienst konnte den Vorgang nicht bestätigen. Bitte Anmeldung und Netzwerk prüfen.")
+        return result
+    except (HTTPException,OSError,ValueError) as exc:
+        raise auth.IntegrationError("Lokaler Kontodienst nicht erreichbar. Kodi vollständig neu starten.") from None
+    finally:
+        connection.close()
 
 def create_ticket(profile,instance,episode):
     episode=catalog.page_url(episode)
@@ -202,12 +236,63 @@ def preflight_hls(resolved,ticket):
         code=exc.code;exc.close();raise auth.IntegrationError(media_error(code)) from None
 
 class State:
-    def __init__(self,profile):
+    def __init__(self,profile,persistent=None):
         self.profile=profile
         self.instance=secrets.token_hex(16)
+        self.persistent=(os.name=="nt") if persistent is None else bool(persistent)
+        self.session_key=secrets.token_hex(32)
+        self._session_data=None
+        self._session_generation=0
         self.lock=threading.RLock()
         self.cache={}
         prune_tickets(profile)
+    def descriptor(self,port):
+        info={"port":port,"instance":self.instance}
+        if not self.persistent: info["session_key"]=self.session_key
+        return info
+    def _load_session(self):
+        if self.persistent: return auth.load_session(self.profile)
+        if self._session_data is None:
+            raise auth.IntegrationError("Bitte zuerst in Kodi bei BILDplus anmelden.")
+        jar=auth.data_to_cookies(self._session_data)
+        if not len(jar):
+            raise auth.IntegrationError("Die BILDplus-Sitzung ist abgelaufen. Bitte erneut anmelden.")
+        return jar
+    def has_session(self):
+        with self.lock:
+            if self.persistent: return os.path.isfile(auth.session_path(self.profile))
+            try: return bool(len(self._load_session()))
+            except auth.IntegrationError: return False
+    def session_stamp(self):
+        if self.persistent: return os.stat(auth.session_path(self.profile)).st_mtime_ns
+        return self._session_generation
+    def session_operation(self,operation,data):
+        if self.persistent: raise auth.IntegrationError("Lokaler Kontovorgang nicht verfügbar.")
+        with self.lock:
+            if operation=="has": return {"ok":True,"signed_in":self.has_session()}
+            if operation=="install":
+                jar=auth.data_to_cookies(data)
+                if not len(jar): raise auth.IntegrationError("Keine gültige BILDplus-Sitzung.")
+                # Only a genuinely authorized account can replace an older session.
+                auth.verify_subscription(jar)
+                clean=auth.cookies_to_data(jar)
+                if not len(auth.data_to_cookies(clean)): raise auth.IntegrationError("Keine gültige BILDplus-Sitzung.")
+                self._session_data=clean
+                self._session_generation+=1
+                self.cache.clear()
+                clear_tickets(self.profile)
+                return {"ok":True}
+            if operation=="status":
+                if not self.has_session(): return {"ok":True,"signed_in":False}
+                auth.verify_subscription(self._load_session())
+                return {"ok":True,"signed_in":True}
+            if operation=="logout":
+                self._session_data=None
+                self._session_generation+=1
+                self.cache.clear()
+                clear_tickets(self.profile)
+                return {"ok":True}
+            raise auth.IntegrationError("Ungültiger lokaler Kontovorgang.")
     def row(self,token):
         if not TOKEN_RE.fullmatch(token): raise auth.IntegrationError("Ungültige Wiedergabefreigabe.")
         row=read_json(ticket_path(self.profile,token),{})
@@ -215,19 +300,19 @@ class State:
             not isinstance(row.get("created"),(int,float)) or time.time()-row["created"]>TICKET_TTL):
             raise auth.IntegrationError("Die Wiedergabefreigabe ist abgelaufen. Folge erneut auswählen.")
         if not catalog.page_url(row.get("episode","")): raise auth.IntegrationError("Ungültige Folgenseite.")
-        if not os.path.exists(auth.session_path(self.profile)):
-            raise auth.IntegrationError("Es besteht keine gespeicherte BILDplus-Sitzung.")
+        if not self.has_session():
+            raise auth.IntegrationError("Es besteht keine aktive BILDplus-Sitzung. Bitte erneut anmelden.")
         return row
     def resolve(self,token):
         # Resolve one genuine BILD session and one source per ticket.
         # Avoid repeated account requests for each seek, while checking
         # ticket presence and current session file on every request.
-        row=self.row(token)
         with self.lock:
+            row=self.row(token)
             now=time.time()
             for key,v in list(self.cache.items()):
                 if now-v["created"]>TICKET_TTL: self.cache.pop(key,None)
-            stamp=os.stat(auth.session_path(self.profile)).st_mtime_ns
+            stamp=self.session_stamp()
             cached=self.cache.get(token)
             if cached and cached["session_stamp"]==stamp:
                 if cached["mime"]==HLS_MIME:
@@ -236,7 +321,7 @@ class State:
                         cached["checked"]=now
                     return cached
                 if now-cached["created"]<SESSION_TTL:return cached
-            jar=auth.load_session(self.profile)
+            jar=self._load_session()
             try:
                 auth.verify_subscription(jar)
             except auth.IntegrationError as exc:
@@ -274,6 +359,33 @@ class Handler(BaseHTTPRequestHandler):
     server_version="LocalVideoRelay"
     sys_version=""
     def log_message(self,*args): pass
+    def do_POST(self):
+        # Account RPC is local, POST only, with an independent capability.
+        # Foreign browser origins, request smuggling and credential export are
+        # rejected. No credential data is returned or written to disk.
+        state=self.server.state
+        host=self.headers.get("Host","")
+        keys=self.headers.get_all("X-Bild-Local-Key",[])
+        match=re.fullmatch(r"/session/(has|install|status|logout)",self.path)
+        if (state.persistent or not match or host!="127.0.0.1:"+str(self.server.server_address[1]) or
+                self.headers.get("Origin") is not None or self.headers.get("Sec-Fetch-Site") is not None or
+                len(keys)!=1 or not TOKEN_RE.fullmatch(keys[0]) or
+                not secrets.compare_digest(keys[0],state.session_key)):
+            self.json_reply(403,{"ok":False});return
+        lengths=self.headers.get_all("Content-Length",[])
+        if (self.headers.get("Transfer-Encoding") is not None or
+                self.headers.get("Content-Type")!="application/json" or len(lengths)!=1 or
+                not re.fullmatch(r"[0-9]{1,7}",lengths[0]) or
+                not 1<=int(lengths[0])<=auth.MAX_SESSION_BYTES):
+            self.json_reply(400,{"ok":False});return
+        try:
+            self.connection.settimeout(10)
+            body=self.rfile.read(int(lengths[0]))
+            if len(body)!=int(lengths[0]): raise ValueError()
+            self.json_reply(200,state.session_operation(match.group(1),body))
+        except (auth.IntegrationError,HTTPError): self.json_reply(409,{"ok":False})
+        except (OSError,ValueError,TypeError): self.json_reply(400,{"ok":False})
+        except Exception: self.json_reply(500,{"ok":False})
     def json_reply(self,status,data):
         payload=json.dumps(data,ensure_ascii=False).encode("utf-8")
         self.send_response(status)
