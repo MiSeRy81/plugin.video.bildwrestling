@@ -4,35 +4,40 @@ Inoffizielles Video-Add-on von **MiSeRy** für Kodi mit BILDplus-Anmeldung und d
 
 ## Download und Installation
 
-**[Version 0.3.2 – GitHub-Release](https://github.com/MiSeRy81/plugin.video.bildwrestling/releases/tag/v0.3.2)** · [Installations-ZIP](https://github.com/MiSeRy81/plugin.video.bildwrestling/releases/download/v0.3.2/plugin.video.bildwrestling-0.3.2.zip)
+**[BILD Wrestling 0.3.4 für Kodi herunterladen](https://github.com/MiSeRy81/plugin.video.bildwrestling/raw/refs/heads/main/plugin.video.bildwrestling-0.3.4.zip)** · [SHA-256-Prüfsummen](SHA256SUMS.txt) · [Frühere Releases](https://github.com/MiSeRy81/plugin.video.bildwrestling/releases)
 
-1. Die Installations-ZIP herunterladen (nicht entpacken).
+1. Die ZIP-Datei herunterladen und ungeöffnet auf das Kodi-Gerät übertragen.
 2. In Kodi unter **Add-ons → Aus ZIP-Datei installieren** die ZIP auswählen.
-3. Kodi vollständig neu starten.
-4. **Video-Add-ons → BILD Wrestling → Konto & Einstellungen → BILDplus anmelden** öffnen.
-5. Eine Folge auswählen und direkt im Kodi-Player ansehen.
+3. Kodi vollständig beenden und neu starten.
+4. Unter **Video-Add-ons → BILD Wrestling → Konto & Einstellungen** den **Anmeldestatus prüfen**. Bei einer Neuinstallation **BILDplus anmelden** wählen.
+5. Eine Folge auswählen und im Kodi-Player ansehen.
+
+## Neu in Version 0.3.4
+
+- Auf Android TV und anderen Plattformen außer Windows übernimmt das Add-on nach einer erfolgreichen Kontoprüfung aktualisierte Sitzungscookies. Eine gespeicherte Anmeldung aus Version 0.3.3 bleibt erhalten.
+- Lehnt BILD die gespeicherte Sitzung mit HTTP 401 ab, versucht das Add-on auf diesen Plattformen einmal pro Prüfung, eine noch gültige myPass-Anmeldung zu übernehmen. BILD muss Sitzung und Abo erneut bestätigen.
+- Bei Bedarf bietet Kodi die Anmeldung direkt beim Start einer Folge an. Anschließend versucht das Add-on einmal, die Folge erneut zu starten. Verbindungsfehler lösen keine Anmeldeaufforderung aus.
+
+**Datenschutz**
+
+Das Passwort wird nie gespeichert. Windows verschlüsselt die Sitzung mit DPAPI. Auf anderen Plattformen liegen die Sitzungscookies **unverschlüsselt im lokalen Kodi-Profil**. Verwende das Add-on deshalb nur auf vertrauenswürdigen Geräten. Über **Konto & Einstellungen → Abmelden** kannst du die lokale Sitzung löschen.
 
 ## Funktionen
 
 - WWE RAW, SmackDown, NXT und AAA Wrestling, mit gemeinsamem Katalog und Suche nach älteren verlinkten Folgen.
-- Reguläre BILDplus-/myPass-Anmeldung in Kodi; kein externes Browserfenster.
-- Autorisierte HLS-, MP4- und WebM-Wiedergabe im Kodi-Player; HLS bis 1080p mit MP4 als Rückfalloption.
+- Anmeldung bei BILDplus über myPass direkt in Kodi.
+- Autorisierte HLS-, MP4- und WebM-Wiedergabe im Kodi-Player mit wählbarer Videoqualität.
 - Eigene Kategorie-Grafiken, Konto- und Netzwerkdiagnose.
 
 ## Plattformen und Teststand
 
-Version 0.3.2 ist für alle Kodi-Plattformen im Add-on-Manifest freigegeben. Vorgesehene Geräte: Windows, Linux, macOS, Android/Android TV, Fire TV, LibreELEC und CoreELEC; weitere Plattformen wie iOS/tvOS sind experimentell und setzen einen Kodi-Build mit Python-Dienst und lokalem TCP voraus. Ziel sind Kodi 21 (Omega) und 22 (Piers).
+Das Add-on ist für Kodi 21 (Omega) und 22 (Piers) vorgesehen. Das Manifest unterstützt alle Plattformen. Der Kodi-Build muss Python-Dienste und lokale TCP-Verbindungen zulassen.
 
-**Erfolgreich getestete Geräte:**
+- **Version 0.3.4** wurde mit simulierten Anbieterantworten und einem lokalen HTTP-Dienst geprüft. Ein Gerätetest mit einem echten BILDplus-Konto steht für diese Version aus.
+- **waipu.tv-Stick mit Android TV** – Die Speicherung der Anmeldung funktionierte in Version 0.3.3. Auch Version 0.2.8 wurde auf dem Stick erprobt.
+- **Windows** – SmackDown lief mit Version 0.3.2 in 1920 × 1080 (H.264, 5,8 Mbit/s). Mit Version 0.2.5 wurden die Anmeldung und die Wiedergabe unter Kodi 21.3 bestätigt.
 
-- Windows: Version 0.3.2 mit SmackDown in 1920 × 1080 (H.264, 5,8 Mbit/s) bestätigt. Fire TV und Langzeitwiedergabe noch offen.
-
-- Windows-PC mit Kodi 21.3: BILDplus-Anmeldung und SmackDown-Wiedergabe in Version 0.2.5 praktisch erprobt.
-- waipu.tv-Stick (Android TV) mit Kodi: Version 0.2.8 erfolgreich im Praxistest bestätigt (MiSeRy, 26.12.2026).
-
-Die neue plattformunabhängige Sitzungsverwaltung wurde zusätzlich mit synthetischen Daten und einem echten lokalen HTTP-Dienst getestet. Auf weiteren Geräten (z. B. Fire TV, Linux, macOS, LibreELEC, CoreELEC) stehen Praxistests noch aus. Die Verfügbarkeit hängt von der BILD-Freigabe, dem Abonnement und dem Videoplayer ab.
-
-Windows behält die verschlüsselte DPAPI-Sitzung. Auf anderen Plattformen bleibt die Sitzung ausschließlich im Arbeitsspeicher von Kodi; nach einem vollständigen Kodi-Neustart erneut anmelden. Keine Passwörter werden gespeichert.
+Auf weiteren Geräten, darunter Fire TV, Linux, macOS, LibreELEC und CoreELEC, stehen Praxistests noch aus. Die Wiedergabe hängt von der Freigabe durch BILD, dem Abonnement und dem Videoplayer ab.
 
 Das Add-on ist **kein offizielles Produkt von BILD, WWE, AAA oder Kodi**. Es enthält keine Videos, Zugangsdaten, gespeicherten Sitzungen oder temporäre Stream-Links und umgeht weder Bezahlschranken noch DRM.
 

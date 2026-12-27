@@ -205,17 +205,18 @@ def record_login_status(success,message):
     except OSError:
         pass
 
-def login_local():
+def login_local(reauth=False):
     if not windows():
         try: service_info()
         except auth.IntegrationError as exc:
             DIALOG.ok(NAME,str(exc)); return False
     storage=("Nur die bestätigten Sitzungs-Cookies werden verschlüsselt für deinen Windows-Benutzer gespeichert. " if windows() else
-        "Die bestätigte Sitzung bleibt nur im Arbeitsspeicher von Kodi; nach einem vollständigen Neustart erneut anmelden. ")
-    if not DIALOG.yesno("BILDplus – experimenteller Login",
-            "Deine Zugangsdaten werden per HTTPS ausschließlich an den offiziellen myPass-Anmeldedienst gesendet. "
-            "Es wird kein Passwort gespeichert. "+storage+
-            "Zusätzliche Sicherheitsprüfungen werden nicht umgangen. Fortfahren?"):
+        "Die bestätigten Sitzungscookies werden unverschlüsselt im lokalen Kodi-Profil gespeichert. Nur auf einem vertrauenswürdigen Gerät verwenden. ")
+    heading="BILDplus – Sitzung abgelehnt (HTTP 401)" if reauth else "BILDplus – experimenteller Login"
+    question="Jetzt erneut anmelden?" if reauth else "Jetzt anmelden?"
+    if not DIALOG.yesno(heading,
+            "Die Anmeldung erfolgt per HTTPS direkt bei myPass. Das Passwort wird nicht gespeichert. "+storage+
+            question,nolabel="Abbrechen",yeslabel="Anmelden"):
         return False
     jar=http.cookiejar.CookieJar()
     try:
@@ -272,7 +273,7 @@ def login_local():
         identifier=None
     busy.close()
     message=("BILDplus-Sitzung bestätigt, verschlüsselt gespeichert und lokal erneut gelesen." if windows() else
-        "BILDplus-Sitzung bestätigt. Sie bleibt bis zum vollständigen Kodi-Neustart im Arbeitsspeicher.")
+        "BILDplus-Sitzung bestätigt und lokal gespeichert.")
     record_login_status(True,message)
     DIALOG.ok(NAME,message)
     return True
@@ -282,12 +283,14 @@ def account_menu():
     add("BILDplus anmelden", "login", media("account"))
     add("Anmeldestatus prüfen", "account_status", media("account"))
     add("Abmelden", "logout", media("account"), "Entfernt nur die gespeicherte Anmeldung auf diesem Gerät.")
+    add("Videoqualität", "quality", media("settings"))
     add("Diagnose & Hilfe", "help", ICON)
     finish()
 
 def account_status():
     busy=xbmcgui.DialogProgressBG()
     busy.create(NAME,"BILDplus-Berechtigung prüfen …")
+    rejected=False
     try:
         if windows():
             jar=auth.load_session(PROFILE)
@@ -295,13 +298,20 @@ def account_status():
         elif portable_account("status").get("signed_in") is not True:
             raise auth.IntegrationError("Keine aktive BILDplus-Sitzung. Bitte erneut anmelden.")
         message="BILDplus-Sitzung und Aboberechtigung bestätigt."
+    except auth.SessionRejected as exc:
+        rejected=True
+        message=str(exc)
     except auth.IntegrationError as exc:
         message=str(exc)
     except Exception:
         message="BILD-Kontodienst nicht erreichbar."
     finally:
         busy.close()
-    DIALOG.ok(NAME,message)
+    if rejected:
+        record_login_status(False,message)
+        login_local(reauth=True)
+    else:
+        DIALOG.ok(NAME,message)
     finish(False)
 
 def login_status():
@@ -350,23 +360,37 @@ def service_info():
         raise auth.IntegrationError("Der alte Wiedergabedienst läuft noch. Kodi vollständig beenden und neu starten.")
     return base,instance
 
-def play_native(url):
-    result_item=xbmcgui.ListItem()
-    try:
-        if not has_account() and not login_local():
-            xbmcplugin.setResolvedUrl(HANDLE,False,result_item); return
-    except auth.IntegrationError as exc:
-        DIALOG.ok(NAME,str(exc))
-        xbmcplugin.setResolvedUrl(HANDLE,False,result_item); return
+def checked_source(url):
     busy=xbmcgui.DialogProgressBG()
     busy.create(NAME,"Autorisierte BILDplus-Videoquelle wird geprüft …")
     try:
         base,instance=service_info()
-        token=proxy.create_ticket(PROFILE,instance,url)
+        token=proxy.create_ticket(PROFILE,instance,url,video_quality())
         result=local_json(base+"/check/"+token,65)
-        if not result.get("ok"):
+        if result.get("ok") is not True:
+            if result.get("reason")=="reauth":
+                raise auth.SessionRejected()
             raise auth.IntegrationError(result.get("message") or "BILD hat die Videoquelle nicht freigegeben.")
-        mime=result.get("mime")
+        return base,token,result.get("mime")
+    finally:
+        busy.close()
+
+def play_native(url):
+    result_item=xbmcgui.ListItem()
+    success=False
+    try:
+        stored=has_account()
+        if not stored and not login_local():
+            return
+        try:
+            base,token,mime=checked_source(url)
+        except auth.SessionRejected as exc:
+            # Ask at most once per episode. Login clears old tickets, so the
+            # second check must use a new ticket, even for the same episode.
+            record_login_status(False,str(exc))
+            if not stored: raise
+            if not login_local(reauth=True): return
+            base,token,mime=checked_source(url)
         extensions={"video/mp4":".mp4","video/webm":".webm",proxy.HLS_MIME:".m3u8"}
         if mime not in extensions:
             raise auth.IntegrationError("Nicht unterstütztes Videoformat.")
@@ -374,16 +398,16 @@ def play_native(url):
         result_item.setMimeType(mime)
         result_item.setContentLookup(False)
         result_item.setProperty("IsPlayable","true")
-        busy.close()
-        xbmcplugin.setResolvedUrl(HANDLE,True,result_item)
+        if mime==proxy.HLS_MIME and xbmc.getCondVisibility("System.HasAddon(inputstream.adaptive)"):
+            result_item.setProperty("inputstream","inputstream.adaptive")
+            result_item.setProperty("inputstream.adaptive.manifest_type","hls")
+        success=True
     except auth.IntegrationError as exc:
-        busy.close()
         DIALOG.ok(NAME,str(exc))
-        xbmcplugin.setResolvedUrl(HANDLE,False,result_item)
     except Exception:
-        busy.close()
         DIALOG.ok(NAME,"Die Videoquelle oder der lokale Dienst konnte nicht erreicht werden. Kein Browser wird gestartet. Unter Konto & Einstellungen → Diagnose & Hilfe steht die Wiedergabediagnose.")
-        xbmcplugin.setResolvedUrl(HANDLE,False,result_item)
+    finally:
+        xbmcplugin.setResolvedUrl(HANDLE,success,result_item)
 
 def help_menu():
     folder_menu()
@@ -398,7 +422,7 @@ def instructions():
         "Version "+ADDON.getAddonInfo("version")+" · Ersteller: MiSeRy\n\n"
         "Diese inoffizielle Testversion nutzt die reguläre myPass-Anmeldung über HTTPS direkt in Kodi. Kein externer Browser wird geöffnet. "
         "Ein gültiges BILDplus-Abonnement und eine bestätigte Berechtigung sind nötig.\n\n"
-        "Unter Konto & Einstellungen anmelden. Das Passwort wird nicht gespeichert. Windows verschlüsselt Sitzungscookies mit DPAPI; andere Plattformen halten sie nur im Arbeitsspeicher bis zum Kodi-Neustart. "
+        "Unter Konto & Einstellungen anmelden. Das Passwort wird nicht gespeichert. Windows verschlüsselt Sitzungscookies mit DPAPI; andere Plattformen speichern sie unverschlüsselt im lokalen Kodi-Profil. "
         "E-Mail-Bestätigung kann direkt in Kodi erfolgen; andere nicht unterstützte Sicherheitsprüfungen werden nicht umgangen.\n\n"
         "Wiedergabe: Wähle eine Folge. Der lokale Kodi-Dienst prüft die Sitzung und die offizielle Video-Adresse. "
         "Wenn BILD eine MP4-, WebM- oder HLS-Quelle freigibt, spielt Kodi sie im internen Player ab. "
@@ -407,7 +431,7 @@ def instructions():
         "Bei Fehlern bitte zunächst die Wiedergabediagnose unter Diagnose & Hilfe öffnen. AdGuard kann die Anmeldung oder den Stream blockieren.\n\n"
         "Der lokale Streaming-Dienst hört nur auf 127.0.0.1 und speichert keine Videos. "
         "Keine Passwörter, Kontocookies oder Medienlinks in Chat oder Logdateien weitergeben. "
-        "Anmeldung und SmackDown-Wiedergabe wurden mit Version 0.2.5 unter Kodi 21.3 auf einem Windows-PC erfolgreich erprobt. Version 0.2.8 öffnet sich für weitere Kodi-Plattformen; echte Anmeldung und Wiedergabe dort sind noch nicht auf Geräten bestätigt. Nicht alle Folgen und Formate sind getestet.")
+        "Bei HTTP 401 während der Kontoprüfung versucht der Dienst auf Android und anderen Plattformen außer Windows einmal, eine noch gültige myPass-Sitzung zu übernehmen. Wenn BILD die Anmeldung weiter ablehnt, kannst du dich direkt neu anmelden.")
     finish(False)
 
 def last_status():
@@ -446,6 +470,16 @@ def diagnostics():
     DIALOG.textviewer("BILD – Netzwerktest","\n".join(lines))
     finish(False)
 
+def video_quality():
+    value=proxy.read_json(os.path.join(PROFILE,"quality.json"),1080)
+    return value if value in (720,1080,2160) else 1080
+
+def choose_quality():
+    values=[2160,720,1080]
+    choice=DIALOG.select("Videoqualität",["Automatisch (bis 2160p)","720p bevorzugen","1080p bevorzugen"],preselect=values.index(video_quality()))
+    if choice>=0: proxy.atomic_json(os.path.join(PROFILE,"quality.json"),values[choice])
+    finish(False)
+
 def dispatch():
     p={k:v[0] for k,v in parse_qs(sys.argv[2].lstrip("?") if len(sys.argv)>2 else "").items()}
     mode=p.get("mode","")
@@ -459,6 +493,7 @@ def dispatch():
     elif mode=="logout": local_logout()
     elif mode=="account_status": account_status()
     elif mode=="login_status": login_status()
+    elif mode=="quality": choose_quality()
     elif mode=="help": help_menu()
     elif mode=="instructions": instructions()
     elif mode=="last_status": last_status()

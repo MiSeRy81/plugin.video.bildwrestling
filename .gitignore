@@ -9,6 +9,7 @@ user_data/
 userdata/
 tickets/
 native_service.json
+bild_session.json
 last_login_status.json
 last_playback_status.json
 catalogue.json

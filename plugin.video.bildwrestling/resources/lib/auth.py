@@ -20,8 +20,8 @@ AUTH = "https://consumer-api.prod.auth.bild.de"
 SIGNIN = "https://signin.auth.bild.de"
 WHOAMI = "https://whoami-api.prod.ps.bild.de"
 SERVICE = WHOAMI + "/api/login/session?" + urlencode({"serviceId":"BDEp","service":"https://www.bild.de/","flow":"login"})
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) BILD-Wrestling-Kodi/0.2.8" if os.name=="nt" else
-      "Mozilla/5.0 (compatible; BILD-Wrestling-Kodi/0.2.8; Kodi)")
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) BILD-Wrestling-Kodi/0.3.4" if os.name=="nt" else
+      "Mozilla/5.0 (compatible; BILD-Wrestling-Kodi/0.3.4; Kodi)")
 AUTH_HOSTS = {"consumer-api.prod.auth.bild.de","signin.auth.bild.de","whoami-api.prod.ps.bild.de","www.bild.de","m.bild.de","bild.de","meinkonto.bild.de"}
 MEDIA_HOSTS = {"hds.ak.token.bild.de","hls.ak.token.bild.de","bild.cdn.content-discovery.video"}
 TIMEOUT = 15
@@ -29,6 +29,20 @@ MAX_JSON = 2_000_000
 
 class IntegrationError(Exception):
     """Only public-safe diagnostic strings; never put provider responses here."""
+
+class SessionRejected(IntegrationError):
+    """Only for an HTTP 401 during the account check, never a media error."""
+    def __init__(self):
+        super().__init__("BILD hat die Sitzung nicht bestätigt (HTTP 401). Bitte erneut anmelden.")
+
+class AccountHTTPError(IntegrationError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__("Die BILD-Kontoprüfung ist fehlgeschlagen (HTTP %d). Bitte später erneut versuchen." % status)
+
+class EntitlementError(IntegrationError):
+    def __init__(self):
+        super().__init__("BILD hat die BILDplus-Berechtigung nicht bestätigt. Bitte das Abo prüfen.")
 
 def allowed_url(url, media=False):
     try:
@@ -367,8 +381,7 @@ def login(jar,flow,identifier,password,approved=False,verification_prompt=None):
             raise IntegrationError("myPass hat keine erfolgreiche Sitzung zurückgemeldet.")
     # Complete exactly the normal BILD website session transfer, not a forged token.
     try:
-        with request(jar,SERVICE,headers={"Accept":"text/html,application/json","Referer":SIGNIN+"/login"}) as r:
-            pass
+        _session_handoff(jar)
         verify_subscription(jar)
     except HTTPError as e:
         raise IntegrationError(provider_error(e,"BILD-Sitzungsfreigabe nach myPass-Anmeldung"))
@@ -377,6 +390,33 @@ def login(jar,flow,identifier,password,approved=False,verification_prompt=None):
             raise IntegrationError("E-Mail bestätigt. BILDplus-Sitzung noch nicht freigegeben. Bitte erneut in Kodi anmelden. "+str(e))
         raise
     return True
+
+def _session_handoff(jar):
+    """The same fixed HTTPS GET for login and for an existing myPass session."""
+    with request(jar,SERVICE,headers={"Accept":"text/html,application/json","Referer":SIGNIN+"/login"}) as r:
+        return r.geturl()
+
+def verify_saved_session(jar):
+    """One regular handoff on a rejected stored session. Never replay a login POST."""
+    try:
+        return verify_subscription(jar)
+    except SessionRejected:
+        jar.clear_expired_cookies()
+        if not len(jar):
+            raise
+    try:
+        target=_session_handoff(jar)
+    except HTTPError as exc:
+        exc.close()
+        if exc.code==401:
+            raise SessionRejected() from None
+        raise AccountHTTPError(exc.code) from None
+    # Stop at an interactive login or verification page. A redirect or HTTP
+    # success alone never counts as proof of identity or subscription.
+    if not allowed_url(target) or urlsplit(target).hostname not in (
+            urlsplit(WHOAMI).hostname,"www.bild.de","bild.de","m.bild.de"):
+        raise SessionRejected()
+    return verify_subscription(jar)
 
 def read_entitlement(jar):
     # The actual BILD web UI reads this server-issued cookie to present BILDplus.
@@ -400,18 +440,19 @@ def verify_subscription(jar):
         with request(jar,WHOAMI+"/api/userinfo",headers={"Origin":"https://www.bild.de","Referer":"https://www.bild.de/"}) as r:
             info=json_response(r)
     except HTTPError as e:
-        raise IntegrationError("Keine bestätigte BILD-Sitzung (HTTP %d). Bitte erneut anmelden."%e.code)
+        e.close()
+        if e.code==401:
+            raise SessionRejected() from None
+        raise AccountHTTPError(e.code) from None
     if not info or info.get("error"):
         raise IntegrationError("BILD hat die Kontositzung nicht bestätigt.")
-    ent=read_entitlement(jar)
-    if ent is None:
-        # Some server versions expose purchase data in the authenticated response.
-        candidates=info.get("entitlements")
-        if candidates is None and isinstance(info.get("purchaseData"),dict):
-            candidates=info["purchaseData"].get("entitlements")
-        ent=("bildplus" in candidates) if isinstance(candidates,list) else None
+    # An explicit current account response takes precedence over a stale cookie.
+    candidates=info.get("entitlements")
+    if candidates is None and isinstance(info.get("purchaseData"),dict):
+        candidates=info["purchaseData"].get("entitlements")
+    ent=("bildplus" in candidates) if isinstance(candidates,list) else read_entitlement(jar)
     if ent is not True:
-        raise IntegrationError("BILDplus-Berechtigung konnte nicht bestätigt werden. Keine Wiedergabe gestartet.")
+        raise EntitlementError()
     return True
 
 if ctypes is not None:
@@ -554,16 +595,22 @@ def delete_session(profile):
         try: os.remove(p)
         except FileNotFoundError: pass
 
-def fetch_authorized_page(jar,url):
+def fetch_authorized_page(jar,url,mobile=False):
     from . import catalog
     url=catalog.page_url(url)
     if not url: raise IntegrationError("Ungültige BILD-Folgenseite.")
-    with request(jar,url,headers={"Accept":"text/html,application/xhtml+xml","Referer":"https://www.bild.de/"}) as r:
+    if mobile: url=url.replace("https://www.bild.de/","https://m.bild.de/",1)
+    with request(jar,url,headers={"Accept":"text/html,application/xhtml+xml","Referer":"https://m.bild.de/" if mobile else "https://www.bild.de/"}) as r:
         raw=r.read(catalog.MAX_BYTES+1)
         if len(raw)>catalog.MAX_BYTES: raise IntegrationError("Die Folgenseite ist zu groß.")
         return raw.decode(r.headers.get_content_charset() or "utf-8",errors="replace")
 
-def official_media_source(html):
+def is_hls_source(url):
+    p=urlsplit(url)
+    return p.path.lower().endswith(".m3u8") or (p.hostname=="hds.ak.token.bild.de" and re.fullmatch(r"/[a-f0-9]{24},delivery=hls",p.path) is not None)
+
+def official_media_sources(html, quality=1080, diagnostic=None):
+    candidates = []
     from .catalog import MetadataParser,objects
     parser=MetadataParser()
     parser.feed(html)
@@ -577,6 +624,49 @@ def official_media_source(html):
             try:
                 p=urlsplit(url)
                 if allowed_url(url,True) and p.hostname in MEDIA_HOSTS:
-                    return url
+                    height = obj.get("height", 0)
+                    try: height = int(height)
+                    except (TypeError, ValueError): height = 0
+                    candidates.append((url, height))
             except ValueError: pass
-    raise IntegrationError("Auf der Folgenseite steht keine unterstützte offizielle Video-Adresse.")
+    # Also inspect provider-supplied player configuration in the authorized HTML.
+    # Never construct signatures or derive URLs from unrelated media addresses.
+    from html import unescape
+    from html.parser import HTMLParser
+    class PlayerData(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.values=[]
+            self.scripts=0
+        def handle_starttag(self, tag, attrs):
+            if tag == "script": self.scripts += 1
+            self.values.extend(v for k,v in attrs if v and (k.startswith("data-") or k in ("src","content","href")))
+    player=PlayerData()
+    player.feed(html)
+    hls=[]
+    for value in [html]+player.values:
+        normalized=unescape(value)
+        for _ in range(3):
+            normalized=re.sub(r'\\u00(26|3[dD]|2[fF]|3[aA]|3[fF]|22|25)',lambda m:chr(int(m.group(1),16)),normalized).replace(r'\/', '/').replace(r'\\', '\\')
+            normalized=unescape(normalized)
+        for match in re.finditer(r'https://[^\s"\'<>\\]+', normalized):
+            url=match.group(0)
+            try:
+                parts=urlsplit(url)
+                if parts.hostname in MEDIA_HOSTS and allowed_url(url,True) and is_hls_source(url):
+                    hls.append(url)
+            except ValueError:
+                continue
+    if diagnostic is not None:
+        diagnostic.update({"scripts":player.scripts,"attributes":len(player.values),"mp4":len(candidates),"hls_markers":html.lower().count('m3u8'),"player_markers":html.lower().count('bitmovin'),"html_size":len(html)})
+    if not candidates and not hls:
+        raise IntegrationError("Auf der Folgenseite steht keine unterstützte offizielle Video-Adresse.")
+    def rank(item):
+        url, height = item
+        if height and height <= quality: return (2, height)
+        if not height: return (1, 0)
+        return (0, -height)
+    return list(dict.fromkeys(hls + [url for url, height in sorted(candidates, key=rank, reverse=True)]))
+
+def official_media_source(html):
+    return official_media_sources(html)[0]
