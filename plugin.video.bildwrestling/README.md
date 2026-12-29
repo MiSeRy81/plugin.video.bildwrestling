@@ -1,15 +1,19 @@
 # BILD Wrestling – WWE & AAA für Kodi
-Version 0.3.4 · MiSeRy – inoffizieller Entwicklungsstand, kein offizielles BILD-Produkt.
+Version 0.3.5 · MiSeRy – inoffizieller Entwicklungsstand, kein offizielles BILD-Produkt.
 
 ## Installation
 1. Die ZIP-Datei auf das Kodi-Gerät laden, nicht entpacken.
-2. In Kodi unter **Add-ons → Aus ZIP-Datei installieren** die ZIP-Datei der Version 0.3.4 auswählen. Unbekannte Quellen müssen für die Installation erlaubt sein.
+2. In Kodi unter **Add-ons → Aus ZIP-Datei installieren** die ZIP-Datei der Version 0.3.5 auswählen. Unbekannte Quellen müssen für die Installation erlaubt sein.
 3. Kodi vollständig beenden und neu starten, damit der lokale Wiedergabedienst gestartet wird.
 4. Unter **Video-Add-ons → BILD Wrestling → Konto & Einstellungen** den **Anmeldestatus prüfen**. Bei einer Neuinstallation **BILDplus anmelden** wählen.
 5. Die Zugangsdaten **nur in Kodi** eingeben. Nicht in Chat-Nachrichten oder Logdateien teilen. Der Add-on-Dialog zeigt an, ob BILD die Sitzung und das Abo bestätigt hat.
 6. RAW, SmackDown, NXT oder AAA auswählen und eine Folge anklicken. Bei freigegebener kompatibler Videoquelle spielt der native Kodi-Player sie ab.
 
-## Änderungen in Version 0.3.4
+## Änderungen in Version 0.3.5
+
+Die vierte Kategorie heißt jetzt **AAA**. Symbol und Folgen bleiben gleich. Unter **Konto & Einstellungen** stehen nur noch die vier Einträge **BILDplus anmelden**, **Anmeldestatus prüfen**, **Abmelden** und **Videoqualität**. Fehlermeldungen erscheinen direkt bei der jeweiligen Aktion. Die gespeicherte Anmeldung und die gewählte Videoqualität bleiben beim Update erhalten.
+
+## Anmeldung seit Version 0.3.4
 
 Die Version übernimmt die lokale Sitzung aus 0.3.3. Auf Android, Android TV und anderen Plattformen außer Windows speichert der Dienst aktualisierte BILD-Cookies nach einer erfolgreichen Prüfung von Anmeldung und Abo. Auf Windows bleibt die bisherige Speicherung über DPAPI erhalten.
 
@@ -38,16 +42,9 @@ Der Player unterstützt **autorisierte MP4-, WebM- und HLS-Quellen**. HLS-Playli
 - Datum, Titel, Laufzeit und Thumbnail soweit öffentlich bereitgestellt.
 - Ältere Folgen: folgt bis zu 20 verlinkten Empfehlungen je Sendung; kein garantiert vollständiges historisches Archiv.
 
-## Fehlerdiagnose
-- „Konto & Einstellungen → Anmeldestatus prüfen“ kontrolliert die Sitzung. „Diagnose & Hilfe → Anmeldediagnose“ zeigt die bereinigte HTTP- und Fehler-ID des myPass-Dienstes, ohne Rohantworten oder sensible Daten zu speichern.
-- „Diagnose & Hilfe → Netzwerktest“ prüft DNS, offiziellen Katalog, myPass-Startformular und die Erreichbarkeit des lokalen Wiedergabedienstes.
-- „Diagnose & Hilfe → Wiedergabediagnose“ enthält eine konkrete, bereinigte Fehlermeldung. Falls nötig, melde nur diese Meldung; keine Passwörter, Kontocookies, Session-Tokens oder Stream-URLs teilen.
-- Blockierte Weiterleitungen zeigen nur Schritt, HTTP-Code, Protokoll und geprüften Hostnamen an. Vollständige URLs, Pfade, Query-Parameter, Tokens und Cookies werden nicht angezeigt. Ausschließlich offizielle HTTPS-Weiterleitungen innerhalb des BILD-/CDN-Domainbereichs werden zugelassen. DNS und AdGuard werden nicht verändert. BILD kann bei nicht erreichbaren Anmelde- oder Videodiensten keine Freigabe durchführen.
-- Wenn der lokale Dienst nicht erreichbar ist, Kodi komplett neu starten.
-
 ## Teststand
 
-Die Änderungen in 0.3.4 wurden lokal mit simulierten Anbieterantworten und dem lokalen HTTP-Dienst geprüft. Ein Gerätetest mit einem echten BILDplus-Konto steht für diese Version aus.
+Die Menüs von Version 0.3.5 wurden mit einer simulierten Kodi-Oberfläche geprüft. Die Tests für Anmeldung und Wiedergabe nutzen simulierte Anbieterantworten und den lokalen HTTP-Dienst. Ein Gerätetest mit einem echten BILDplus-Konto steht für diese Version aus.
 
 Der öffentliche myPass-Startaufruf wurde ohne Zugangsdaten erfolgreich abgerufen und die Passwort-Felder/CSRF-Struktur wurden überprüft. Die Wiedergabe-Übergabe, Cookieserialisierung, URL-Einschränkungen, Range-Transport und Fehlerpfade werden mit Testdaten geprüft. Die Anmeldung und echte SmackDown-Wiedergabe wurden in Version 0.2.5 von einem Nutzer unter Kodi 21.3 auf Windows erfolgreich erprobt. Version 0.2.6 änderte nur die Kodi-Menüführung und Metadaten; Version 0.2.7 ersetzt die vier Sendungs-Icons durch eigene Grafiken. Version 0.2.8 entfernt die Windows-Plattformbeschränkung und ergänzt die lokale In-Memory-Sitzung. Der portable Dienst und die Sitzungs-API wurden mit echten lokalen HTTP-Verbindungen und synthetischen Kontodaten getestet; Windows-DPAPI mit Test-Doubles. Echte BILDplus-Anmeldung und Videowiedergabe auf anderen Geräten sind noch nicht bestätigt. Andere Folgen/Formate bleiben unbestätigt.
 

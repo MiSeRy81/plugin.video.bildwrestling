@@ -2,13 +2,12 @@
 import json
 import os
 import re
-import socket
 import sys
 import time
 import http.cookiejar
 from urllib.parse import parse_qs, urlencode
 from urllib.request import build_opener, ProxyHandler, Request
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 
 import xbmc
 import xbmcaddon
@@ -134,7 +133,7 @@ def list_show(show, refresh=False):
     try:
         items, stale = get_selected(show, refresh)
     except Exception:
-        DIALOG.ok(NAME, "Die BILD-Seite konnte nicht geladen werden. Prüfe Internet, DNS und das AdGuard-Abfrageprotokoll. Unter Konto & Einstellungen → Diagnose & Hilfe → Netzwerktest kannst du die Erreichbarkeit prüfen.")
+        DIALOG.ok(NAME, "Die BILD-Seite konnte nicht geladen werden. Prüfe deine Internetverbindung und wähle „Erneut versuchen“.")
         add("Erneut versuchen", "refresh", media("network"), show=show)
         finish()
         return
@@ -198,13 +197,6 @@ def has_account():
     if windows(): return os.path.isfile(auth.session_path(PROFILE))
     return portable_account("has").get("signed_in") is True
 
-def record_login_status(success,message):
-    try:
-        proxy.atomic_json(os.path.join(PROFILE,"last_login_status.json"),
-                          {"ok":bool(success),"message":str(message),"time":time.time()})
-    except OSError:
-        pass
-
 def login_local(reauth=False):
     if not windows():
         try: service_info()
@@ -223,12 +215,12 @@ def login_local(reauth=False):
         # First confirm the real server supplied an expected login form.
         flow=auth.new_login_flow(jar)
     except auth.IntegrationError as exc:
-        record_login_status(False,str(exc)); DIALOG.ok(NAME,str(exc)); return False
+        DIALOG.ok(NAME,str(exc)); return False
     except HTTPError as exc:
         message=auth.provider_error(exc,"Anmeldeformular")
-        record_login_status(False,message); DIALOG.ok(NAME,message); return False
+        DIALOG.ok(NAME,message); return False
     except Exception:
-        DIALOG.ok(NAME,"myPass-Anmeldedienst nicht erreichbar. Bitte Netzwerktest ausführen."); return False
+        DIALOG.ok(NAME,"myPass ist gerade nicht erreichbar. Prüfe deine Internetverbindung und versuche es später erneut."); return False
     if not DIALOG.yesno("BILDplus – Bedingungen zur Anmeldung",
             "Für den regulären myPass-Login gelten die BILD-Bezahlangebote AGB und die BILD-Bezahlangebote Datenschutzerklärung. "
             "AGB: https://www.bild.de/corporate-site/agb/bild-de/artikel-agb-2952414.bild.html | Datenschutz: https://bilddse.de/ "
@@ -258,23 +250,20 @@ def login_local(reauth=False):
             portable_account("install",auth.cookies_to_data(jar))
     except auth.IntegrationError as exc:
         busy.close()
-        record_login_status(False,str(exc))
         DIALOG.ok(NAME,str(exc)); return False
     except HTTPError as exc:
         busy.close()
         message=auth.provider_error(exc)
-        record_login_status(False,message)
         DIALOG.ok(NAME,message); return False
     except Exception:
         busy.close()
-        DIALOG.ok(NAME,"Anmeldung oder Sitzungsverwaltung konnte nicht abgeschlossen werden. Bitte Netzwerktest prüfen."); return False
+        DIALOG.ok(NAME,"Die Anmeldung konnte nicht abgeschlossen werden. Bitte versuche es später erneut."); return False
     finally:
         password=None
         identifier=None
     busy.close()
     message=("BILDplus-Sitzung bestätigt, verschlüsselt gespeichert und lokal erneut gelesen." if windows() else
         "BILDplus-Sitzung bestätigt und lokal gespeichert.")
-    record_login_status(True,message)
     DIALOG.ok(NAME,message)
     return True
 
@@ -284,7 +273,6 @@ def account_menu():
     add("Anmeldestatus prüfen", "account_status", media("account"))
     add("Abmelden", "logout", media("account"), "Entfernt nur die gespeicherte Anmeldung auf diesem Gerät.")
     add("Videoqualität", "quality", media("settings"))
-    add("Diagnose & Hilfe", "help", ICON)
     finish()
 
 def account_status():
@@ -298,9 +286,8 @@ def account_status():
         elif portable_account("status").get("signed_in") is not True:
             raise auth.IntegrationError("Keine aktive BILDplus-Sitzung. Bitte erneut anmelden.")
         message="BILDplus-Sitzung und Aboberechtigung bestätigt."
-    except auth.SessionRejected as exc:
+    except auth.SessionRejected:
         rejected=True
-        message=str(exc)
     except auth.IntegrationError as exc:
         message=str(exc)
     except Exception:
@@ -308,18 +295,9 @@ def account_status():
     finally:
         busy.close()
     if rejected:
-        record_login_status(False,message)
         login_local(reauth=True)
     else:
         DIALOG.ok(NAME,message)
-    finish(False)
-
-def login_status():
-    row=proxy.read_json(os.path.join(PROFILE,"last_login_status.json"),{})
-    if isinstance(row,dict) and row.get("message"):
-        DIALOG.textviewer("Letzte myPass-Diagnose",row["message"])
-    else:
-        DIALOG.ok(NAME,"Noch keine Anmeldediagnose vorhanden.")
     finish(False)
 
 def local_logout():
@@ -384,10 +362,9 @@ def play_native(url):
             return
         try:
             base,token,mime=checked_source(url)
-        except auth.SessionRejected as exc:
+        except auth.SessionRejected:
             # Ask at most once per episode. Login clears old tickets, so the
             # second check must use a new ticket, even for the same episode.
-            record_login_status(False,str(exc))
             if not stored: raise
             if not login_local(reauth=True): return
             base,token,mime=checked_source(url)
@@ -405,70 +382,9 @@ def play_native(url):
     except auth.IntegrationError as exc:
         DIALOG.ok(NAME,str(exc))
     except Exception:
-        DIALOG.ok(NAME,"Die Videoquelle oder der lokale Dienst konnte nicht erreicht werden. Kein Browser wird gestartet. Unter Konto & Einstellungen → Diagnose & Hilfe steht die Wiedergabediagnose.")
+        DIALOG.ok(NAME,"Die Videoquelle oder der lokale Dienst ist nicht erreichbar. Prüfe deine Internetverbindung und starte Kodi bei Bedarf neu.")
     finally:
         xbmcplugin.setResolvedUrl(HANDLE,success,result_item)
-
-def help_menu():
-    folder_menu()
-    add("Netzwerktest", "diagnostics", media("network"))
-    add("Anmeldediagnose", "login_status", media("account"))
-    add("Wiedergabediagnose", "last_status", ICON)
-    add("Über BILD Wrestling", "instructions", ICON)
-    finish()
-
-def instructions():
-    DIALOG.textviewer(NAME+" – Über das Add-on",
-        "Version "+ADDON.getAddonInfo("version")+" · Ersteller: MiSeRy\n\n"
-        "Diese inoffizielle Testversion nutzt die reguläre myPass-Anmeldung über HTTPS direkt in Kodi. Kein externer Browser wird geöffnet. "
-        "Ein gültiges BILDplus-Abonnement und eine bestätigte Berechtigung sind nötig.\n\n"
-        "Unter Konto & Einstellungen anmelden. Das Passwort wird nicht gespeichert. Windows verschlüsselt Sitzungscookies mit DPAPI; andere Plattformen speichern sie unverschlüsselt im lokalen Kodi-Profil. "
-        "E-Mail-Bestätigung kann direkt in Kodi erfolgen; andere nicht unterstützte Sicherheitsprüfungen werden nicht umgangen.\n\n"
-        "Wiedergabe: Wähle eine Folge. Der lokale Kodi-Dienst prüft die Sitzung und die offizielle Video-Adresse. "
-        "Wenn BILD eine MP4-, WebM- oder HLS-Quelle freigibt, spielt Kodi sie im internen Player ab. "
-        "Für DASH, nicht unterstützte DRM-Verfahren oder nicht freigegebene Quellen gibt es keine automatische Wiedergabe. Kein Schutz wird umgangen.\n\n"
-        "Sollte der Dienst nicht erreichbar sein, Kodi vollständig schließen und neu starten. "
-        "Bei Fehlern bitte zunächst die Wiedergabediagnose unter Diagnose & Hilfe öffnen. AdGuard kann die Anmeldung oder den Stream blockieren.\n\n"
-        "Der lokale Streaming-Dienst hört nur auf 127.0.0.1 und speichert keine Videos. "
-        "Keine Passwörter, Kontocookies oder Medienlinks in Chat oder Logdateien weitergeben. "
-        "Bei HTTP 401 während der Kontoprüfung versucht der Dienst auf Android und anderen Plattformen außer Windows einmal, eine noch gültige myPass-Sitzung zu übernehmen. Wenn BILD die Anmeldung weiter ablehnt, kannst du dich direkt neu anmelden.")
-    finish(False)
-
-def last_status():
-    row=proxy.read_json(proxy.status_path(PROFILE),{})
-    if not isinstance(row,dict) or not row:
-        DIALOG.ok(NAME,"Es wurde noch kein Wiedergabeversuch protokolliert.")
-    else:
-        DIALOG.ok(NAME,row.get("message","Kein Status verfügbar."))
-    finish(False)
-
-def diagnostics():
-    lines=[]
-    for host in ("m.bild.de","www.bild.de","images.bild.de","consumer-api.prod.auth.bild.de","whoami-api.prod.ps.bild.de","hds.ak.token.bild.de","bild.cdn.content-discovery.video"):
-        try:
-            records=socket.getaddrinfo(host,443,0,socket.SOCK_STREAM)
-            addresses={entry[4][0] for entry in records}
-            blocked=not addresses or all(a in {"0.0.0.0","::","127.0.0.1","::1"} for a in addresses)
-            lines.append(host+": "+("möglicherweise DNS-blockiert" if blocked else "DNS OK"))
-        except OSError:
-            lines.append(host+": DNS fehlgeschlagen")
-    try:
-        items=cat.parse_teasers(cat.fetch(cat.HOME))
-        lines.append("Katalog: %d Episoden-Links erkannt"%len(items))
-    except Exception:
-        lines.append("Katalog: Abruf fehlgeschlagen")
-    try:
-        auth.new_login_flow(http.cookiejar.CookieJar())
-        lines.append("myPass: öffentliches Anmeldeformular empfangen (ohne Kennwort)")
-    except Exception:
-        lines.append("myPass: Anmeldeformular nicht erreichbar oder geändert")
-    try:
-        service_info()
-        lines.append("Lokaler Kodi-Wiedergabedienst: erreichbar")
-    except Exception:
-        lines.append("Lokaler Kodi-Wiedergabedienst: nicht erreichbar")
-    DIALOG.textviewer("BILD – Netzwerktest","\n".join(lines))
-    finish(False)
 
 def video_quality():
     value=proxy.read_json(os.path.join(PROFILE,"quality.json"),1080)
@@ -492,12 +408,7 @@ def dispatch():
     elif mode=="login": login_local(); finish(False)
     elif mode=="logout": local_logout()
     elif mode=="account_status": account_status()
-    elif mode=="login_status": login_status()
     elif mode=="quality": choose_quality()
-    elif mode=="help": help_menu()
-    elif mode=="instructions": instructions()
-    elif mode=="last_status": last_status()
-    elif mode=="diagnostics": diagnostics()
     else: main()
 
 if __name__=="__main__":

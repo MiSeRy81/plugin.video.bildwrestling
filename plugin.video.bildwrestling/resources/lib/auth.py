@@ -20,8 +20,8 @@ AUTH = "https://consumer-api.prod.auth.bild.de"
 SIGNIN = "https://signin.auth.bild.de"
 WHOAMI = "https://whoami-api.prod.ps.bild.de"
 SERVICE = WHOAMI + "/api/login/session?" + urlencode({"serviceId":"BDEp","service":"https://www.bild.de/","flow":"login"})
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) BILD-Wrestling-Kodi/0.3.4" if os.name=="nt" else
-      "Mozilla/5.0 (compatible; BILD-Wrestling-Kodi/0.3.4; Kodi)")
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) BILD-Wrestling-Kodi/0.3.5" if os.name=="nt" else
+      "Mozilla/5.0 (compatible; BILD-Wrestling-Kodi/0.3.5; Kodi)")
 AUTH_HOSTS = {"consumer-api.prod.auth.bild.de","signin.auth.bild.de","whoami-api.prod.ps.bild.de","www.bild.de","m.bild.de","bild.de","meinkonto.bild.de"}
 MEDIA_HOSTS = {"hds.ak.token.bild.de","hls.ak.token.bild.de","bild.cdn.content-discovery.video"}
 TIMEOUT = 15
@@ -609,7 +609,7 @@ def is_hls_source(url):
     p=urlsplit(url)
     return p.path.lower().endswith(".m3u8") or (p.hostname=="hds.ak.token.bild.de" and re.fullmatch(r"/[a-f0-9]{24},delivery=hls",p.path) is not None)
 
-def official_media_sources(html, quality=1080, diagnostic=None):
+def official_media_sources(html, quality=1080):
     candidates = []
     from .catalog import MetadataParser,objects
     parser=MetadataParser()
@@ -637,9 +637,7 @@ def official_media_sources(html, quality=1080, diagnostic=None):
         def __init__(self):
             super().__init__(convert_charrefs=True)
             self.values=[]
-            self.scripts=0
         def handle_starttag(self, tag, attrs):
-            if tag == "script": self.scripts += 1
             self.values.extend(v for k,v in attrs if v and (k.startswith("data-") or k in ("src","content","href")))
     player=PlayerData()
     player.feed(html)
@@ -657,8 +655,6 @@ def official_media_sources(html, quality=1080, diagnostic=None):
                     hls.append(url)
             except ValueError:
                 continue
-    if diagnostic is not None:
-        diagnostic.update({"scripts":player.scripts,"attributes":len(player.values),"mp4":len(candidates),"hls_markers":html.lower().count('m3u8'),"player_markers":html.lower().count('bitmovin'),"html_size":len(html)})
     if not candidates and not hls:
         raise IntegrationError("Auf der Folgenseite steht keine unterstützte offizielle Video-Adresse.")
     def rank(item):

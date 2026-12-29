@@ -15,7 +15,7 @@ from urllib.error import HTTPError,URLError
 from urllib.parse import urlsplit,urljoin
 from . import auth, catalog
 
-SERVICE_VERSION="0.3.4"
+SERVICE_VERSION="0.3.5"
 TICKET_TTL=8*3600
 SESSION_TTL=30*60
 CHUNK=64*1024
@@ -49,7 +49,6 @@ def atomic_json(path,data):
 
 def service_path(profile): return os.path.join(profile,"native_service.json")
 def ticket_path(profile,token): return os.path.join(profile,"tickets",token+".json")
-def status_path(profile): return os.path.join(profile,"last_playback_status.json")
 
 class SessionStorageError(auth.IntegrationError):
     def __init__(self):
@@ -231,8 +230,6 @@ def rewrite_hls(data,base,resolved,ticket):
         limit=resolved.get("quality",1080)
         eligible=[h for _,h in variants if h<=limit]
         chosen=max(eligible) if eligible else min(h for _,h in variants)
-        resolved["selected_height"]=chosen
-        resolved["available_heights"]=sorted(set(h for _,h in variants))
         skip={j for i,h in variants if h!=chosen for j in (i,i+1)}
         content="\n".join(line for i,line in enumerate(lines) if i not in skip)
     result=[];next_kind="auto"
@@ -426,17 +423,14 @@ class State:
                 html=auth.fetch_authorized_page(jar,row["episode"])
                 quality=row.get("quality",1080)
                 if quality not in (720,1080,2160): quality=1080
-                source_diag={}
-                urls=auth.official_media_sources(html,quality,source_diag)
+                urls=auth.official_media_sources(html,quality)
                 if not any(auth.is_hls_source(u) for u in urls):
                     try:
                         mobile=auth.fetch_authorized_page(jar,row["episode"],mobile=True)
-                        mobile_diag={}
-                        mobile_urls=auth.official_media_sources(mobile,quality,mobile_diag)
+                        mobile_urls=auth.official_media_sources(mobile,quality)
                         urls=list(dict.fromkeys([u for u in mobile_urls if auth.is_hls_source(u)]+urls))
-                        source_diag["mobile_hls"]=sum(auth.is_hls_source(u) for u in mobile_urls)
                     except (auth.IntegrationError,OSError):
-                        source_diag["mobile_hls"]="nicht erreichbar"
+                        pass  # The desktop video sources remain available.
             except auth.IntegrationError as exc:
                 raise auth.IntegrationError("Folgenseite: "+str(exc)) from None
             except HTTPError as exc:
@@ -453,19 +447,15 @@ class State:
                         break
                     except (auth.IntegrationError, OSError) as exc:
                         last_error=auth.IntegrationError("Videoquelle nicht erreichbar.") if isinstance(exc,OSError) else exc
-                        if auth.is_hls_source(url): source_diag["hls_error"]=str(last_error)
                 else: raise last_error
             except auth.IntegrationError as exc:
                 raise auth.IntegrationError("Videoabruf: "+str(exc)) from None
-            data={"jar":jar,"url":final if mime==HLS_MIME else url,"mime":mime,"created":now,"session_stamp":stamp,"quality":quality,"source_diag":source_diag,"hls_candidates":sum(auth.is_hls_source(u) for u in urls)}
+            data={"jar":jar,"url":final if mime==HLS_MIME else url,"mime":mime,"created":now,"session_stamp":stamp,"quality":quality}
             if mime==HLS_MIME:
                 data.update(new_hls_state())
                 data["account_keys"]=account_keys
             self.cache[token]=data
             return data
-    def set_status(self,success,message):
-        try: atomic_json(status_path(self.profile),{"ok":bool(success),"message":str(message),"time":time.time()})
-        except OSError: pass
 
 class LoopbackServer(ThreadingHTTPServer):
     daemon_threads=True
@@ -523,7 +513,6 @@ class Handler(BaseHTTPRequestHandler):
         if self.command!="HEAD": self.wfile.write(payload)
     def error(self,exc,status=403):
         message=str(exc) if isinstance(exc,auth.IntegrationError) else "Netzwerk- oder Wiedergabefehler. Bitte DNS, AdGuard und BILD-Konto prüfen."
-        self.server.state.set_status(False,message)
         result={"ok":False,"message":message}
         if isinstance(exc,auth.SessionRejected): result["reason"]="reauth"
         try: self.json_reply(status,result)
@@ -590,7 +579,6 @@ class Handler(BaseHTTPRequestHandler):
             resolved=state.resolve(token)
             if mode=="check":
                 if resolved["mime"]==HLS_MIME:preflight_hls(resolved,token)
-                state.set_status(True,"BILDplus-Sitzung und Videoquelle bestätigt ("+("HLS" if resolved["mime"]==HLS_MIME else "MP4/WebM")+"). HLS-Kandidaten: "+str(resolved.get("hls_candidates",0))+". Verfügbare Höhen: "+", ".join(map(str,resolved.get("available_heights",[])))+". Auswahl: "+str(resolved.get("selected_height","unbekannt"))+". HTML-Diagnose: "+", ".join(str(k)+"="+str(v) for k,v in sorted(resolved.get("source_diag",{}).items())))
                 self.json_reply(200,{"ok":True,"mime":resolved["mime"]})
                 return
             if mode=="hls":
@@ -631,12 +619,8 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):
             return
         except (auth.IntegrationError,URLError,TimeoutError,OSError,ValueError) as exc:
-            if media_headers_sent:
-                state.set_status(False,"Die Videoverbindung wurde während der Wiedergabe unterbrochen.")
-            else:
+            if not media_headers_sent:
                 self.error(exc)
         except Exception:
-            if media_headers_sent:
-                state.set_status(False,"Die Videoverbindung wurde während der Wiedergabe unterbrochen.")
-            else:
+            if not media_headers_sent:
                 self.error(auth.IntegrationError("Unerwarteter Wiedergabefehler. Keine weiteren Zugriffsschritte ausgeführt."),500)
